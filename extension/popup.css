@@ -13,3 +13,6 @@ button { flex: 1; padding: 6px; border: 0; border-radius: 6px; background: #1e40
 button.secondary { background: var(--warn); }
 button:disabled { opacity: 0.6; cursor: default; }
 a { color: inherit; }
+.badge { margin-left: auto; padding: 1px 6px; border-radius: 9px; background: #6d28d9; color: white; font-size: 11px; }
+button.link { flex: none; padding: 0; background: none; color: inherit; text-decoration: underline; font-size: 11px; }
+td:first-child { white-space: nowrap; }

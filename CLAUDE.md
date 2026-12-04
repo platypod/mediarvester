@@ -109,6 +109,16 @@ Firefox Mozilla signing -- both deliberately out of scope.
   `render_config(DEV_ORIGIN)` / `render_manifest(DEV_ORIGIN, "dev")`.
 - The popup shows, per site, whether the browser and mediarvester each hold a login, and says
   when mediarvester's version differs from the extension's (download again, reload the card).
+- **Private-window send** (needs "Allow in Private"): opened from a private window, the popup
+  reads *that window's* cookie store (`chrome.cookies.getAllCookieStores`, matched on the
+  active tab) and sends it once. The upload still goes out from the service worker, i.e. with
+  the normal windows' Authelia session. The sites sent are recorded as `privateSites` in
+  `chrome.storage.local`, and the normal-window sync leaves them out from then on ("sync from
+  here" in the popup hands one back). Why: yt-dlp's own advice for YouTube -- a session the
+  browser keeps using gets rotated and can be ended when YouTube sees it from two places;
+  logged in from a private window that is then closed, it lives only on mediarvester, where the
+  canary's write-back keeps it fresh. A normal-window run with nothing to send because every
+  site is private is not an error (no badge).
 
 ---
 

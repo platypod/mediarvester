@@ -8,16 +8,18 @@
     <header>
       <img src="img/32.png" alt="" width="20" height="20" />
       <strong>mediarvester cookies</strong>
+      <span id="badge" class="badge" hidden>private window</span>
     </header>
     <p id="server" class="muted"></p>
     <p id="status"></p>
     <table id="sites" hidden>
-      <thead><tr><th></th><th>This browser</th><th>mediarvester</th></tr></thead>
+      <thead><tr><th></th><th id="here">This browser</th><th>mediarvester</th></tr></thead>
       <tbody></tbody>
     </table>
     <div class="actions">
       <button id="sync">Send now</button>
     </div>
+    <p id="hint" class="muted"></p>
     <p id="update" class="muted" hidden></p>
     <p class="muted"><a id="open" target="_blank">Open the Cookies page</a></p>
     <script type="module" src="popup.js"></script>

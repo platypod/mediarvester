@@ -94,6 +94,33 @@ function formatDate(iso: string | null): string {
           browser, then click the icon and <span class="text-gray-300">Send now</span>.
         </li>
       </ol>
+      <div class="border-t border-gray-700 pt-3 space-y-2">
+        <h3 class="text-sm font-medium text-gray-300">Safer for YouTube: send from a private window</h3>
+        <p class="text-sm text-gray-400 leading-relaxed">
+          When your browser and mediarvester share one YouTube session, YouTube keeps rotating its
+          cookies and can end the session. Sent once from a private window that you then close,
+          the session is used by mediarvester only (which keeps it fresh). Your normal windows
+          then stop sending that site; the popup's
+          <span class="text-gray-300">sync from here</span> gives it back to them.
+        </p>
+        <ol class="space-y-2 text-sm text-gray-400 list-decimal list-inside leading-relaxed">
+          <li>
+            On the extensions page, click <span class="text-gray-300">Details</span> on
+            “mediarvester cookies” and turn on <span class="text-gray-300">Allow in Private</span>
+            (Chrome: <span class="text-gray-300">Allow in Incognito</span>). Once.
+          </li>
+          <li>
+            Open a private window and log in to YouTube there (and Instagram/X if you want them
+            sent the same way). Stay logged in to mediarvester in your normal windows.
+          </li>
+          <li>
+            In that window, open
+            <span class="text-gray-300 font-mono text-xs">youtube.com/robots.txt</span>, click the
+            extension's icon and <span class="text-gray-300">Send from this private window</span>.
+          </li>
+          <li>Close the private window. Don't log in to that account in a private window again.</li>
+        </ol>
+      </div>
       <p class="text-xs text-gray-500 leading-relaxed">
         To update it: download the new zip, replace the folder's contents with it, and click the
         reload arrow on the extension's card. The popup tells you when a new version is available.

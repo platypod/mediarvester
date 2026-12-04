@@ -39,6 +39,28 @@ Edge). Not in Safari or Firefox.
 
 That's it: from now on it runs by itself.
 
+## Safer for YouTube: send from a private window
+
+When your browser and mediarvester share one YouTube session, YouTube keeps
+rotating its cookies and can end that session. The fix yt-dlp recommends: log
+in from a private window, send the cookies once, close the window. The
+session is then used by mediarvester only, which keeps it fresh.
+
+1. On the extensions page, click **Details** on “mediarvester cookies” and
+   turn on **Allow in Private** (Chrome: **Allow in Incognito**). Once.
+2. Open a private window and log in to YouTube there (and Instagram/X if you
+   want them sent the same way). Stay logged in to mediarvester in your
+   normal windows: the extension sends with that login.
+3. In that private window, open `youtube.com/robots.txt` (so no YouTube page
+   keeps using the session), click the extension's icon, then **Send from
+   this private window**.
+4. Close the private window. Don't log in to that account in a private
+   window again.
+
+The sites sent this way show as “private window” in the popup of your normal
+windows, which no longer send them. Click **sync from here** next to one to
+hand it back to your normal windows.
+
 ## Update
 
 When mediarvester is updated, the popup says a new version is available.
@@ -62,5 +84,6 @@ upload new ones (or ask an admin to delete them).
   close it (do not disable the extension).
 - The extension needs the browser to be running to sync. If you don't use
   this browser for a while, mediarvester keeps the last cookies it received.
-- Using a private/incognito window does not affect it: it reads the cookies
-  of your normal browsing session.
+- The automatic sync reads the cookies of your normal windows only. A
+  private window's cookies are sent only when you press **Send from this
+  private window** in it (see above).

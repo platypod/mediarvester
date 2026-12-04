@@ -1,13 +1,23 @@
-// Sends this browser's cookies to mediarvester: on browser start, every
-// CONFIG.syncHours, and when asked from the popup.
+// Sends this browser's cookies to mediarvester, two ways:
+//
+// - From the normal windows: on browser start, every CONFIG.syncHours, and
+//   on "Send now" in a normal window.
+// - From a private window, once, on "Send now" in that window (it needs
+//   "Allow in Private"). This is what yt-dlp recommends for YouTube: a
+//   session your browser keeps using gets its cookies rotated, and YouTube
+//   can end a session it sees used from two places. Logged in from a private
+//   window that is then closed, the session lives only on mediarvester (whose
+//   canary keeps it refreshed). A site sent that way is "kept from a private
+//   window": the normal-window sync never sends it again, until the popup's
+//   "Sync from this browser" hands it back.
 //
 // Talks to mediarvester with this browser's own mediarvester login (the
-// Authelia session cookie), so there is no token to set up: be logged in to
-// mediarvester in this browser, that is all.
+// Authelia session cookie of the normal windows -- this service worker runs
+// there even for a private-window send), so there is no token to set up.
 //
-// Only sites this browser is logged in to are sent, and the server merges
-// them into the owner's file (?merge=true): a site you are logged out of here
-// keeps whatever working login mediarvester already has for it.
+// Only sites logged in to are sent, and the server merges them into the
+// owner's file (?merge=true): every other site keeps whatever mediarvester
+// already has for it.
 
 import { CONFIG } from './config.js'
 import { collectCookies, fingerprint, forLoggedInSites, siteLogins, toNetscape } from './cookies.js'
@@ -34,15 +44,27 @@ chrome.alarms.onAlarm.addListener((alarm) => {
 })
 
 chrome.runtime.onMessage.addListener((message, _sender, reply) => {
-  if (message?.type === 'sync') {
-    sync('manual').then(reply)
-    return true
+  const handlers = {
+    // From the popup: a private window passes its cookie store.
+    sync: () => (message.storeId ? sendPrivate(message.storeId) : sync('manual')),
+    state: () => chrome.storage.local.get(['state', 'privateSites']).then(({ state, privateSites }) => ({
+      ...(state ?? {}),
+      privateSites: privateSites ?? {},
+    })),
+    // What a cookie store is logged in to right now, without sending.
+    inspect: async () => siteLogins(await collectCookies(message.storeId)),
+    // "Sync from this browser": the normal-window sync takes the site back.
+    release: async () => {
+      const privateSites = await getPrivateSites()
+      delete privateSites[message.site]
+      await chrome.storage.local.set({ privateSites })
+      return sync('manual')
+    },
   }
-  if (message?.type === 'state') {
-    chrome.storage.local.get('state').then(({ state }) => reply(state ?? null))
-    return true
-  }
-  return false
+  const handler = handlers[message?.type]
+  if (!handler) return false
+  handler().then(reply, (e) => reply({ ok: false, error: 'failed', message: String(e?.message ?? e) }))
+  return true
 })
 
 class NotLoggedIn extends Error {}
@@ -58,22 +80,45 @@ async function call(path, init = {}) {
   return body
 }
 
+function upload(text) {
+  const form = new FormData()
+  form.append('file', new Blob([text], { type: 'text/plain' }), 'cookies.txt')
+  return call('/api/settings/cookies?merge=true', { method: 'POST', body: form })
+}
+
+async function getPrivateSites() {
+  return (await chrome.storage.local.get('privateSites')).privateSites ?? {}
+}
+
 async function save(state) {
   const { state: previous } = await chrome.storage.local.get('state')
   const next = { ...(previous ?? {}), ...state, checkedAt: new Date().toISOString() }
   await chrome.storage.local.set({ state: next })
   await chrome.action.setBadgeText({ text: next.ok ? '' : '!' })
   await chrome.action.setBadgeBackgroundColor({ color: '#b45309' })
-  return next
+  return { ...next, privateSites: await getPrivateSites() }
 }
 
+function failure(e, reason) {
+  if (e instanceof NotLoggedIn) return save({ ok: false, error: 'login', message: null, reason })
+  return save({ ok: false, error: 'failed', message: String(e?.message ?? e), reason })
+}
+
+// The normal windows' cookies, minus the sites kept from a private window.
 export async function sync(reason) {
   try {
+    const privateSites = await getPrivateSites()
     const all = await collectCookies()
     const browser = siteLogins(all)
-    const cookies = forLoggedInSites(all, browser)
+    const sendable = Object.fromEntries(Object.entries(browser).filter(([site]) => !privateSites[site]))
+    const cookies = forLoggedInSites(all, sendable)
     if (!cookies.length) {
-      return save({ ok: false, error: 'nothing', message: null, browser, reason })
+      // Every login mediarvester has comes from a private window: nothing to
+      // do here, and nothing wrong either.
+      if (Object.keys(privateSites).length) {
+        return save({ ok: true, skipped: true, onlyPrivate: true, error: null, message: null, browser, reason })
+      }
+      return save({ ok: false, onlyPrivate: false, error: 'nothing', message: null, browser, reason })
     }
     const text = toNetscape(cookies)
     const hash = await fingerprint(text)
@@ -82,15 +127,14 @@ export async function sync(reason) {
     const lastSync = state?.syncedAt ? Date.parse(state.syncedAt) : 0
     const fresh = Date.now() - lastSync < RESEND_UNCHANGED_HOURS * 3600 * 1000
     if (reason !== 'manual' && state?.ok && state?.hash === hash && fresh) {
-      return save({ ok: true, skipped: true, browser, reason })
+      return save({ ok: true, skipped: true, onlyPrivate: false, error: null, message: null, browser, reason })
     }
 
-    const form = new FormData()
-    form.append('file', new Blob([text], { type: 'text/plain' }), 'cookies.txt')
-    const result = await call('/api/settings/cookies?merge=true', { method: 'POST', body: form })
+    const result = await upload(text)
     return save({
       ok: true,
       skipped: false,
+      onlyPrivate: false,
       error: null,
       message: null,
       hash,
@@ -100,7 +144,30 @@ export async function sync(reason) {
       reason,
     })
   } catch (e) {
-    if (e instanceof NotLoggedIn) return save({ ok: false, error: 'login', message: null, reason })
-    return save({ ok: false, error: 'failed', message: String(e?.message ?? e), reason })
+    return failure(e, reason)
+  }
+}
+
+// One private window's cookies, once; the sites sent are then kept from a
+// private window. Errors are returned to the popup and not stored: they
+// concern that window only, not the scheduled sync the badge reports on.
+export async function sendPrivate(storeId) {
+  try {
+    const all = await collectCookies(storeId)
+    const logins = siteLogins(all)
+    const cookies = forLoggedInSites(all, logins)
+    if (!cookies.length) return { ok: false, error: 'nothing', private: true, browser: logins }
+    const result = await upload(toNetscape(cookies))
+    const now = new Date().toISOString()
+    const privateSites = await getPrivateSites()
+    for (const [site, loggedIn] of Object.entries(logins)) if (loggedIn) privateSites[site] = now
+    await chrome.storage.local.set({ privateSites })
+    // The normal-window sync now leaves those sites out: its next run must
+    // not be skipped as "unchanged", nor report a stale server column.
+    return save({ ok: true, skipped: false, error: null, message: null, hash: null, privateSentAt: now,
+      server: result.sites ?? {}, reason: 'private' }).then((s) => ({ ...s, private: true, browser: logins }))
+  } catch (e) {
+    if (e instanceof NotLoggedIn) return { ok: false, error: 'login', private: true }
+    return { ok: false, error: 'failed', message: String(e?.message ?? e), private: true }
   }
 }

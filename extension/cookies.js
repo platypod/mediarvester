@@ -5,10 +5,12 @@
 import { CONFIG } from './config.js'
 
 // Every cookie of CONFIG.domains (subdomains included), de-duplicated.
-export async function collectCookies() {
+// `storeId` picks a cookie store: omitted = the normal windows' cookies, a
+// private window's store id = that private session's (see background.js).
+export async function collectCookies(storeId) {
   const seen = new Map()
   for (const domain of CONFIG.domains) {
-    for (const c of await chrome.cookies.getAll({ domain })) {
+    for (const c of await chrome.cookies.getAll(storeId ? { domain, storeId } : { domain })) {
       seen.set(`${c.domain}\t${c.path}\t${c.name}`, c)
     }
   }
