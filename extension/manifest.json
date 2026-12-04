@@ -1,0 +1,36 @@
+{
+  "manifest_version": 3,
+  "name": "mediarvester cookies",
+  "description": "Keeps your mediarvester cookies up to date: sends the YouTube, Google, Instagram and X cookies of this browser to your mediarvester.",
+  "version": "0.0.0",
+  "permissions": [
+    "cookies",
+    "alarms",
+    "storage"
+  ],
+  "host_permissions": [
+    "*://*.youtube.com/*",
+    "*://*.google.com/*",
+    "*://*.instagram.com/*",
+    "*://*.twitter.com/*",
+    "*://*.x.com/*",
+    "http://localhost:8080/*"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "img/16.png",
+      "32": "img/32.png"
+    }
+  },
+  "icons": {
+    "16": "img/16.png",
+    "32": "img/32.png",
+    "48": "img/48.png",
+    "128": "img/128.png"
+  }
+}

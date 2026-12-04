@@ -107,8 +107,12 @@ async def get_cookies_status(user: str = Depends(get_current_user)):
 @router.post("/cookies", response_model=CookiesUpload)
 async def upload_cookies(
     file: UploadFile,
+    merge: bool = False,
     user: str = Depends(get_current_user),
 ):
+    """Replace the owner's cookies file -- or, with `merge=true` (the browser
+    extension), replace only the sites the upload covers and keep the rest
+    (see cookies_health.merge_text)."""
     if not file.filename or not file.filename.endswith(".txt"):
         raise HTTPException(status_code=400, detail="Please upload a .txt cookies file.")
 
@@ -131,7 +135,10 @@ async def upload_cookies(
 
     os.makedirs(COOKIES_ROOT, exist_ok=True)
     path = Path(COOKIES_ROOT) / f"{user}.txt"
-    path.write_text(filtered.text)
+    text = filtered.text
+    if merge and path.exists():
+        text = cookies_health.merge_text(path.read_text(errors="replace"), text)
+    path.write_text(text)
     return {
         **_cookies_status(user),
         "kept": filtered.kept,

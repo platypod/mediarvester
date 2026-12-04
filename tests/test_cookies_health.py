@@ -141,3 +141,32 @@ def test_write_back_leaves_a_file_that_changed_meanwhile(tmp_path):
     path.write_text(LOGIN_FILE + _line("NEW") + "\n")
     assert write_back(path, LOGIN_FILE + _line("PSIDTS") + "\n", LOGIN_FILE) == "changed_meanwhile"
     assert "PSIDTS" not in path.read_text()
+
+
+# --- merge_text -------------------------------------------------------------------
+
+from services.cookies_health import merge_text  # noqa: E402
+
+
+def test_merge_replaces_only_the_sites_the_upload_covers():
+    existing = _file(
+        _line("LOGIN_INFO", domain=".youtube.com"), _line("OLD", domain=".google.com"),
+        _line("auth_token", domain=".x.com"),
+    )
+    uploaded = _file(_line("LOGIN_INFO", domain=".youtube.com"), _line("SAPISID", domain=".youtube.com"))
+    merged = merge_text(existing, uploaded)
+    # YouTube replaced (its google.com companion too), X kept.
+    assert "OLD" not in merged and "auth_token" in merged and "SAPISID" in merged
+    assert merged.startswith("# Netscape HTTP Cookie File")
+
+
+def test_merge_of_another_site_keeps_youtube():
+    existing = _file(_line("LOGIN_INFO"), _line("SAPISID"))
+    merged = merge_text(existing, _file(_line("sessionid", domain=".instagram.com")))
+    assert is_logged_in_text(merged) and "sessionid" in merged
+
+
+def test_merge_drops_unsupported_sites_from_both_sides():
+    existing = _file(_line("LOGIN_INFO"), _line("old", domain=".bank.example"))
+    merged = merge_text(existing, _file(_line("new", domain=".bank.example")))
+    assert "bank.example" not in merged and "LOGIN_INFO" in merged

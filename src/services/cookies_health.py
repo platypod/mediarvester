@@ -37,10 +37,13 @@ class Site:
     # one of `any_of` (if set) are present and unexpired.
     required: frozenset[str]
     any_of: frozenset[str] = frozenset()
+    # Kept/sent/replaced together with the site's own domains, but not part
+    # of its login test (google.com for YouTube).
+    companions: tuple[str, ...] = ()
 
 
 SITES = (
-    Site("youtube", ("youtube.com",), frozenset({"LOGIN_INFO"}), _SID_COOKIES),
+    Site("youtube", ("youtube.com",), frozenset({"LOGIN_INFO"}), _SID_COOKIES, ("google.com",)),
     Site("instagram", ("instagram.com",), frozenset({"sessionid"})),
     Site("x", ("x.com", "twitter.com"), frozenset({"auth_token"})),
 )
@@ -143,8 +146,43 @@ def filter_text(text: str) -> Filtered:
             kept += 1
         else:
             dropped += 1
-            dropped_domains.add(".".join(cookie.domain.lstrip(".").lower().split(".")[-2:]))
+            dropped_domains.add(_registrable(cookie.domain))
     return Filtered("\n".join(lines) + "\n", kept, dropped, tuple(sorted(dropped_domains)))
+
+
+def _registrable(domain: str) -> str:
+    return ".".join(domain.lstrip(".").lower().split(".")[-2:])
+
+
+def merge_text(existing: str, uploaded: str) -> str:
+    """`uploaded` replaces `existing` only for the sites it covers.
+
+    A site is covered when the upload holds any cookie for it (its companions
+    go with it); any other kept domain in the upload is covered on its own.
+    Everything else in `existing` stays -- the browser extension only sends
+    the sites its browser is logged in to, so a site logged out there keeps
+    the working login mediarvester already has. Both sides are filtered.
+    """
+    up = filter_text(uploaded)
+    covered: set[str] = set()
+    for line in up.text.splitlines():
+        cookie = _parse_line(line)
+        if not cookie:
+            continue
+        site = next((s for s in SITES if any(_domain_matches(cookie.domain, d) for d in s.domains)), None)
+        covered.update((*site.domains, *site.companions) if site else (_registrable(cookie.domain),))
+
+    def is_covered(cookie: _Cookie) -> bool:
+        return any(_domain_matches(cookie.domain, d) for d in covered)
+
+    kept_lines = []
+    for line in filter_text(existing).text.splitlines():
+        cookie = _parse_line(line)
+        if cookie and not is_covered(cookie):
+            kept_lines.append(line)
+    uploaded_lines = [line for line in up.text.splitlines() if _parse_line(line)]
+    header = ["# Netscape HTTP Cookie File", ""]
+    return "\n".join(header + kept_lines + uploaded_lines) + "\n"
 
 
 def sanitize_dir(root: str | Path) -> dict[str, int]:

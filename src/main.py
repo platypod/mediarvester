@@ -24,6 +24,7 @@ from services import telemetry  # noqa: E402
 telemetry.configure()
 
 from api.downloads import router as downloads_router  # noqa: E402
+from api.extension import router as extension_router  # noqa: E402
 from api.media import router as media_router  # noqa: E402
 from api.settings import router as settings_router  # noqa: E402
 from api.sources import router as sources_router  # noqa: E402
@@ -76,6 +77,7 @@ app.include_router(downloads_router)
 app.include_router(sources_router)
 app.include_router(media_router)
 app.include_router(settings_router)
+app.include_router(extension_router)
 
 # Serve downloaded files so thumbnails are reachable from the UI
 app.mount("/media-files", StaticFiles(directory=MEDIA_ROOT, check_dir=False), name="media-files")

@@ -24,6 +24,8 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY src/ ./src/
+# Browser extension sources, zipped per download by services/extension_bundle.py.
+COPY extension/ ./extension/
 COPY --from=frontend-builder /frontend/dist ./frontend/dist
 
 RUN mkdir -p /app/data /app/downloads

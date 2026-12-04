@@ -1,0 +1,15 @@
+:root { color-scheme: light dark; --muted: #6b7280; --warn: #b45309; --ok: #15803d; }
+body { font: 13px/1.4 system-ui, sans-serif; width: 300px; margin: 12px; }
+header { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+p { margin: 6px 0; }
+.muted { color: var(--muted); font-size: 12px; }
+.warn { color: var(--warn); }
+.ok { color: var(--ok); }
+table { width: 100%; border-collapse: collapse; margin: 8px 0; font-size: 12px; }
+th, td { text-align: left; padding: 2px 4px; }
+th { color: var(--muted); font-weight: normal; }
+.actions { display: flex; gap: 8px; margin: 8px 0; }
+button { flex: 1; padding: 6px; border: 0; border-radius: 6px; background: #1e40af; color: white; cursor: pointer; }
+button.secondary { background: var(--warn); }
+button:disabled { opacity: 0.6; cursor: default; }
+a { color: inherit; }

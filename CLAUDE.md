@@ -84,6 +84,32 @@ at `{COOKIES_ROOT}/{user}.txt` and used automatically by yt-dlp for that user's 
   *collection downloads* keep using cookies up front (`cookies_up_front`): with ignoreerrors a
   login-only entry fails silently inside a collection, so there is nothing to fall back on.
 
+### Browser extension (`extension/`, `services/extension_bundle.py`, `api/extension.py`)
+
+A Manifest V3 extension for **Brave/Chrome** (any Chromium) that keeps an owner's cookies file
+current, so nobody exports cookies by hand. Not published to any store: the Cookies page offers
+`GET /api/extension/download`, a zip loaded with "Load unpacked" (steps on the page and in
+`extension/INSTALL.md`, shipped in the zip). Safari would need an Xcode-built app wrapper and
+Firefox Mozilla signing -- both deliberately out of scope.
+
+- Every `SYNC_HOURS` (6), on browser start and on "Send now", it reads this browser's cookies for
+  `KEEP_DOMAINS` only and POSTs them to `/api/settings/cookies?merge=true` with the browser's own
+  Authelia session (`credentials: include`; `redirect: manual` so an expired session reads as
+  "log in", not as an HTML 200). No token, nothing to configure.
+- It sends **only the sites the browser is logged in to**, and `merge=true` makes the server
+  replace just those sites (`cookies_health.merge_text`; a site's companions such as google.com
+  for YouTube go with it). A site logged out in that browser keeps the server's working login.
+  An unchanged jar is not re-sent by the scheduled runs within 24 h.
+- The zip is rendered per download: `config.js` (server origin, sync interval, kept domains and
+  login rules straight from `cookies_health`) and `manifest.json` (version = `VERSION`, host
+  permissions = those domains + this origin). Origin: `PUBLIC_URL` if set, else
+  `X-Forwarded-Proto/Host`, else the request. The repo's `config.js`/`manifest.json` are the
+  rendering for `http://localhost:8080` so the folder loads unpacked for development;
+  `tests/test_extension_bundle.py` fails if they drift -- re-render with
+  `render_config(DEV_ORIGIN)` / `render_manifest(DEV_ORIGIN, "dev")`.
+- The popup shows, per site, whether the browser and mediarvester each hold a login, and says
+  when mediarvester's version differs from the extension's (download again, reload the card).
+
 ---
 
 ## Mobile sharing
@@ -149,10 +175,13 @@ src/                          # Python backend
     sources.py                # POST /api/sources, GET /api/sources, DELETE /api/sources/{id}, PATCH /api/sources/{id}
     media.py                  # GET /api/media, DELETE /api/media/{id}
     settings.py               # GET /api/settings/me, GET+POST /api/settings/cookies
+    extension.py              # GET /api/extension/download (browser extension zip)
   services/
     downloader.py             # yt-dlp wrapper; ThreadPoolExecutor; progress hooks → DB
     library_layout.py         # series/ vs singles/ placement + Jellyfin .nfo metadata
     poller.py                 # APScheduler jobs; one per enabled Source
+
+extension/                    # Brave/Chrome cookies-sync extension (MV3), zipped per download
 
 tests/                        # pytest -- pure logic + API contract, no real network.
                                # See README.md's "Running tests" section.
@@ -391,6 +420,8 @@ In production, FastAPI serves the built `frontend/dist/` as static files under `
 | `CANARY_INTERVAL_MINUTES` | `180` | How often `services/canary.py` probes a real YouTube download (anonymously and per cookies owner); `0` disables it |
 | `CANARY_URLS` | Big Buck Bunny (`aqz-KE-bpKQ`) | Comma-separated known-good videos the canary probes |
 | `CANARY_PROBE_BYTES` | `2097152` | Stop a probe once this much of the stream has arrived |
+| `PUBLIC_URL` | _(unset)_ | Origin users reach mediarvester at, baked into the extension zip; unset = taken from `X-Forwarded-Proto/Host` |
+| `EXTENSION_DIR` | `<repo>/extension` | Extension sources the zip is built from |
 | `UVICORN_HOST` | `0.0.0.0` | |
 | `UVICORN_PORT` | `8080` | |
 | `OTEL_SERVICE_NAME` | `mediarvester` | Standard OTel env var — see `services/telemetry.py` |

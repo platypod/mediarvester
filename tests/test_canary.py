@@ -236,3 +236,17 @@ def test_a_file_rewritten_during_the_probe_wins(tmp_path, monkeypatch):
     monkeypatch.setattr(FakeYDL, "side_effect", lambda: owner.write_text(uploaded))
     canary.run_once(str(tmp_path))
     assert owner.read_text() == uploaded
+
+
+async def test_merge_upload_keeps_sites_the_upload_does_not_cover(settings_client, tmp_path):
+    (tmp_path / "reivi.txt").write_text(LOGIN + ".x.com\tTRUE\t/\tTRUE\t0\tauth_token\tkeep\n")
+    content = "# Netscape HTTP Cookie File\n.instagram.com\tTRUE\t/\tTRUE\t0\tsessionid\tnew\n"
+    r = await settings_client.post(
+        "/api/settings/cookies?merge=true", headers={"Remote-User": "reivi"}, files={"file": ("cookies.txt", content)}
+    )
+    assert r.json()["sites"] == {"youtube": True, "instagram": True, "x": True}
+    # Without merge, the same upload replaces the file.
+    r = await settings_client.post(
+        "/api/settings/cookies", headers={"Remote-User": "reivi"}, files={"file": ("cookies.txt", content)}
+    )
+    assert r.json()["sites"] == {"instagram": True}

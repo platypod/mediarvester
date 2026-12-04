@@ -53,9 +53,58 @@ function formatDate(iso: string | null): string {
       </p>
     </section>
 
+    <!-- Browser extension -->
+    <section class="bg-gray-800 rounded-lg p-5 space-y-3">
+      <h2 class="text-sm font-medium text-gray-400 uppercase tracking-wider mb-1">
+        Keep them in sync automatically
+      </h2>
+      <p class="text-gray-400 text-sm leading-relaxed">
+        The <span class="text-gray-300 font-medium">mediarvester cookies</span> extension for
+        <span class="text-gray-300">Brave</span> and <span class="text-gray-300">Chrome</span>
+        sends this browser's YouTube, Google, Instagram and X cookies here every 6 hours and when
+        the browser starts — no more exporting by hand. It only sends the sites you are logged in
+        to, and uses your mediarvester login in that browser (nothing to configure). Not available
+        for Safari or Firefox.
+      </p>
+      <a
+        href="/api/extension/download"
+        download
+        class="inline-block bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium rounded px-4 py-2"
+      >
+        Download the extension (.zip)
+      </a>
+      <ol class="space-y-2 text-sm text-gray-400 list-decimal list-inside leading-relaxed">
+        <li>
+          <span class="text-gray-300">Unzip</span> it and move the
+          <span class="text-gray-300 font-mono text-xs">mediarvester-cookies</span> folder somewhere
+          it can stay — the browser loads the extension from it, so don't delete it afterwards.
+        </li>
+        <li>
+          Open <span class="text-gray-300 font-mono text-xs">brave://extensions</span> (Brave) or
+          <span class="text-gray-300 font-mono text-xs">chrome://extensions</span> (Chrome).
+        </li>
+        <li>Turn on <span class="text-gray-300">Developer mode</span> (top-right switch).</li>
+        <li>
+          Click <span class="text-gray-300">Load unpacked</span> and select the
+          <span class="text-gray-300 font-mono text-xs">mediarvester-cookies</span> folder.
+        </li>
+        <li>Pin it from the puzzle-piece menu, so its icon stays in the toolbar.</li>
+        <li>
+          Be logged in to mediarvester and to YouTube (and Instagram/X if you use them) in that
+          browser, then click the icon and <span class="text-gray-300">Send now</span>.
+        </li>
+      </ol>
+      <p class="text-xs text-gray-500 leading-relaxed">
+        To update it: download the new zip, replace the folder's contents with it, and click the
+        reload arrow on the extension's card. The popup tells you when a new version is available.
+        The zip also contains these instructions
+        (<span class="font-mono">INSTALL.md</span>).
+      </p>
+    </section>
+
     <!-- How to export -->
     <section class="bg-gray-800 rounded-lg p-5 space-y-3">
-      <h2 class="text-sm font-medium text-gray-400 uppercase tracking-wider mb-1">How to export your cookies</h2>
+      <h2 class="text-sm font-medium text-gray-400 uppercase tracking-wider mb-1">Or export them by hand</h2>
       <ol class="space-y-2 text-sm text-gray-400 list-decimal list-inside leading-relaxed">
         <li>
           Install a browser extension that exports cookies in Netscape format —
