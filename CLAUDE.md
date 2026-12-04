@@ -348,6 +348,12 @@ The Queue's finished cards show the same button (`JellyfinLink.vue`) via `media_
 - `GET /api/settings/cookies` reports `logged_in` (same test as yt-dlp: `LOGIN_INFO` + a
   SAPISID cookie) and the owner's latest canary check, including rotation during it. yt-dlp
   rewrites the cookies file after each run, so `logged_in` can change without an upload.
+- The canary probes owners on a **copy** of their cookies, then saves the jar YouTube
+  refreshed back to the owner's file (`cookies_health.write_back`): only if it is still a
+  login, only if the file was not rewritten meanwhile (a download or upload wins), atomically,
+  keeping the mtime. Throwing the refreshed jar away (v1.15.7 -> v1.16.0) left the file with
+  values YouTube was retiring; one owner's cookies stopped working 2026-11-28.
+  Counter: `mediarvester.canary.cookies_write_back{outcome}`.
 
 ### Poller (`services/poller.py`)
 

@@ -106,3 +106,38 @@ def test_sanitize_dir_rewrites_only_files_with_other_sites_and_keeps_mtime(tmp_p
 
 def test_sanitize_dir_without_the_directory_is_a_noop(tmp_path):
     assert sanitize_dir(tmp_path / "missing") == {}
+
+
+# --- write_back -----------------------------------------------------------------
+
+from services.cookies_health import write_back  # noqa: E402
+
+LOGIN_FILE = _file(_line("LOGIN_INFO"), _line("SAPISID"))
+
+
+def test_write_back_saves_a_refreshed_login_and_filters_it(tmp_path):
+    path = tmp_path / "o.txt"
+    path.write_text(LOGIN_FILE)
+    refreshed = LOGIN_FILE + _line("PSIDTS") + "\n" + _line("x", domain=".bank.example") + "\n"
+    assert write_back(path, refreshed, LOGIN_FILE) == "written"
+    assert "PSIDTS" in path.read_text() and "bank.example" not in path.read_text()
+
+
+def test_write_back_never_replaces_a_login_with_a_rotated_jar(tmp_path):
+    path = tmp_path / "o.txt"
+    path.write_text(LOGIN_FILE)
+    assert write_back(path, _file(_line("SAPISID")), LOGIN_FILE) == "not_logged_in"
+    assert path.read_text() == LOGIN_FILE
+
+
+def test_write_back_skips_an_identical_jar(tmp_path):
+    path = tmp_path / "o.txt"
+    path.write_text(LOGIN_FILE)
+    assert write_back(path, LOGIN_FILE, LOGIN_FILE) == "unchanged"
+
+
+def test_write_back_leaves_a_file_that_changed_meanwhile(tmp_path):
+    path = tmp_path / "o.txt"
+    path.write_text(LOGIN_FILE + _line("NEW") + "\n")
+    assert write_back(path, LOGIN_FILE + _line("PSIDTS") + "\n", LOGIN_FILE) == "changed_meanwhile"
+    assert "PSIDTS" not in path.read_text()

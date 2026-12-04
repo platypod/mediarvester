@@ -13,14 +13,16 @@ instead, through the *same* options real downloads use, and records:
   after talking to YouTube (rotation shows up as LOGIN_INFO disappearing).
 
 Each probe downloads into a throwaway directory and stops after
-CANARY_PROBE_BYTES of the first stream. Owner cookies are copied first, so
-the canary never rewrites a user's file (yt-dlp saves the jar back on exit).
+CANARY_PROBE_BYTES of the first stream. Owner cookies are probed on a copy
+(yt-dlp saves the jar back on exit); the refreshed jar is then written back
+to the owner's file when it is still a login and nothing else rewrote the
+file meanwhile -- see cookies_health.write_back for why throwing it away
+wore the session out.
 
 Results live in memory: they are only ever "the latest", and the gauges and
 the API both read them from here. CANARY_INTERVAL_MINUTES=0 disables it.
 """
 
-import shutil
 import tempfile
 import threading
 from dataclasses import asdict, dataclass, field
@@ -49,6 +51,10 @@ CANARY_INTERVAL_MINUTES = int(environ.get("CANARY_INTERVAL_MINUTES", "180"))
 CANARY_PROBE_BYTES = int(environ.get("CANARY_PROBE_BYTES", str(2 * 1024 * 1024)))
 
 _probes = meter.create_counter("mediarvester.canary.probe", description="Canary probes, by outcome and error kind")
+_write_backs = meter.create_counter(
+    "mediarvester.canary.cookies_write_back",
+    description="Owner cookies refreshed during a canary probe, by what happened to them",
+)
 _set_healthy = create_cached_gauge(
     "mediarvester.canary.healthy", "1 when the latest anonymous canary probe downloaded data, 0 when it failed"
 )
@@ -162,13 +168,22 @@ def _probe_identity(identity: str, cookies_path: Path | None) -> IdentityResult:
     with tempfile.TemporaryDirectory(prefix="mediarvester-canary-") as workdir:
         cookie_copy = None
         before = after = None
+        snapshot = None
         if cookies_path:
             cookie_copy = str(Path(workdir) / "cookies.txt")
-            shutil.copyfile(cookies_path, cookie_copy)
-            before = cookies_health.is_logged_in(cookie_copy)
+            snapshot = cookies_path.read_text(errors="replace")
+            Path(cookie_copy).write_text(snapshot)
+            before = cookies_health.is_logged_in_text(snapshot)
         probes = [probe(url, cookie_copy, workdir) for url in CANARY_URLS]
         if cookie_copy:
-            after = cookies_health.is_logged_in(cookie_copy)
+            refreshed = Path(cookie_copy).read_text(errors="replace")
+            after = cookies_health.is_logged_in_text(refreshed)
+            outcome = cookies_health.write_back(cookies_path, refreshed, snapshot)
+            _write_backs.add(1, {"outcome": outcome})
+            if outcome == "written":
+                logger.info("canary %s: saved the cookies YouTube refreshed during the probe", identity)
+            elif outcome == "changed_meanwhile":
+                logger.info("canary %s: cookies file changed during the probe, kept it as is", identity)
     return IdentityResult(
         identity=identity,
         checked_at=datetime.utcnow(),

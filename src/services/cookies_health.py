@@ -17,6 +17,7 @@ upload and once more at startup for files uploaded before this existed.
 """
 
 import os
+import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -165,3 +166,45 @@ def sanitize_dir(root: str | Path) -> dict[str, int]:
             os.utime(path, (stat.st_atime, stat.st_mtime))
             result[path.stem] = filtered.dropped
     return result
+
+
+def write_back(path: str | Path, refreshed: str, snapshot: str) -> str:
+    """Save a cookie jar yt-dlp refreshed on a *copy* of `path` back into it.
+
+    YouTube refreshes session cookies (__Secure-*PSIDTS and friends) as they
+    are used, and can retire the old values; a refresh that only ever lands
+    in a throwaway copy leaves the owner's file holding values YouTube is
+    moving away from. The canary probed with a copy every few hours and threw
+    the refreshed jar away -- one owner's file stopped working 2026-11-28.
+
+    Only written when the refreshed jar is still a YouTube login (never
+    replace a working file with a rotated-out one), and only when `path` still
+    holds `snapshot` -- a download or an upload that rewrote it meanwhile
+    wins. Atomic (temp file + rename) and keeps the mtime the Cookies page
+    shows as "uploaded at". Returns what happened: "written", "unchanged",
+    "not_logged_in" or "changed_meanwhile".
+    """
+    path = Path(path)
+    if not is_logged_in_text(refreshed):
+        return "not_logged_in"
+    text = filter_text(refreshed).text
+    try:
+        current = path.read_text(errors="replace")
+        stat = path.stat()
+    except OSError:
+        return "changed_meanwhile"
+    if current != snapshot:
+        return "changed_meanwhile"
+    if text == current:
+        return "unchanged"
+    fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(text)
+        os.chmod(tmp, stat.st_mode & 0o777)
+        os.utime(tmp, (stat.st_atime, stat.st_mtime))
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+    return "written"

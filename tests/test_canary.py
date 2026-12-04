@@ -31,8 +31,17 @@ class FakeYDL:
     def __exit__(self, *a):
         return False
 
+    side_effect = None
+
     def extract_info(self, url, download=True):
-        if FakeYDL.behaviour == "data":
+        with_cookies = "cookiefile" in self.opts
+        if FakeYDL.side_effect and with_cookies:
+            FakeYDL.side_effect()
+        if FakeYDL.behaviour == "refresh" and with_cookies:
+            # YouTube refreshed a session cookie; still a login.
+            with open(self.opts["cookiefile"], "a") as f:
+                f.write(".youtube.com\tTRUE\t/\tTRUE\t0\t__Secure-1PSIDTS\tfresh\n")
+        if FakeYDL.behaviour in ("data", "refresh"):
             for hook in self.opts["progress_hooks"]:
                 hook({"status": "downloading", "downloaded_bytes": canary.CANARY_PROBE_BYTES})
         elif FakeYDL.behaviour == "403":
@@ -92,7 +101,7 @@ def test_run_once_probes_anonymously_and_per_owner(tmp_path):
     assert results["reivi"].ok and results["reivi"].logged_in_before and results["reivi"].logged_in_after
 
 
-def test_run_once_never_rewrites_the_owners_file(tmp_path):
+def test_run_once_does_not_save_a_jar_that_is_no_longer_a_login(tmp_path):
     (tmp_path / "reivi.txt").write_text(LOGIN)
     FakeYDL.behaviour = "rotate"
     results = canary.run_once(str(tmp_path))
@@ -201,3 +210,29 @@ async def test_instagram_only_file_is_not_reported_as_a_broken_youtube_login(set
     (tmp_path / "reivi.txt").write_text("# Netscape HTTP Cookie File\n.instagram.com\tTRUE\t/\tTRUE\t0\tsessionid\tz\n")
     body = (await settings_client.get("/api/settings/cookies", headers={"Remote-User": "reivi"})).json()
     assert body["logged_in"] is None and body["sites"] == {"instagram": True}
+
+
+# --- refreshed cookies are saved back --------------------------------------------
+
+def test_refreshed_cookies_are_written_back_keeping_the_mtime(tmp_path):
+    import os
+
+    owner = tmp_path / "reivi.txt"
+    owner.write_text(LOGIN)
+    os.utime(owner, (1_700_000_000, 1_700_000_000))
+    FakeYDL.behaviour = "refresh"
+    results = canary.run_once(str(tmp_path))
+    assert results["anonymous"].ok and results["reivi"].ok and results["reivi"].logged_in_after
+    assert "__Secure-1PSIDTS\tfresh" in owner.read_text()
+    assert owner.stat().st_mtime == 1_700_000_000
+    assert [p.name for p in tmp_path.iterdir()] == ["reivi.txt"]  # no temp file left
+
+
+def test_a_file_rewritten_during_the_probe_wins(tmp_path, monkeypatch):
+    owner = tmp_path / "reivi.txt"
+    owner.write_text(LOGIN)
+    uploaded = LOGIN + ".youtube.com\tTRUE\t/\tTRUE\t0\tNEW\tupload\n"
+    FakeYDL.behaviour = "refresh"
+    monkeypatch.setattr(FakeYDL, "side_effect", lambda: owner.write_text(uploaded))
+    canary.run_once(str(tmp_path))
+    assert owner.read_text() == uploaded
