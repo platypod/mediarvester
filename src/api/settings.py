@@ -51,7 +51,19 @@ class CookiesStatus(BaseModel):
     # without a file. Re-read on every request: yt-dlp rewrites the file
     # after each download, so this can change without any upload.
     logged_in: bool | None = None
+    # {site: logged in?} for each site the file holds cookies for
+    # (youtube, instagram, x) -- see services/cookies_health.py.
+    sites: dict[str, bool] = {}
     last_check: CookiesCheck | None = None
+
+
+class CookiesUpload(CookiesStatus):
+    """What an upload kept: only KEEP_DOMAINS' cookies are written to disk."""
+
+    kept: int
+    dropped: int
+    # Registrable domains whose cookies were dropped -- never names or values.
+    dropped_domains: list[str]
 
 
 def _cookies_status(user: str) -> dict:
@@ -61,8 +73,15 @@ def _cookies_status(user: str) -> dict:
     status = {
         "has_cookies": True,
         "uploaded_at": datetime.fromtimestamp(path.stat().st_mtime),
-        "logged_in": cookies_health.is_logged_in(path),
     }
+    try:
+        sites = cookies_health.site_logins(path.read_text(errors="replace"))
+    except OSError:
+        sites = {}
+    status["sites"] = sites
+    # None when the file only holds other sites' cookies (an Instagram/X-only
+    # upload is not a broken YouTube login); False when it holds nothing usable.
+    status["logged_in"] = sites.get("youtube", None if sites else False)
     result = canary.latest(user)
     if result:
         failed = next((p for p in result.probes if not p.ok), None)
@@ -85,7 +104,7 @@ async def get_cookies_status(user: str = Depends(get_current_user)):
     return _cookies_status(user)
 
 
-@router.post("/cookies", response_model=CookiesStatus)
+@router.post("/cookies", response_model=CookiesUpload)
 async def upload_cookies(
     file: UploadFile,
     user: str = Depends(get_current_user),
@@ -93,19 +112,32 @@ async def upload_cookies(
     if not file.filename or not file.filename.endswith(".txt"):
         raise HTTPException(status_code=400, detail="Please upload a .txt cookies file.")
 
-    os.makedirs(COOKIES_ROOT, exist_ok=True)
-    path = Path(COOKIES_ROOT) / f"{user}.txt"
-    content = await file.read()
-
+    content = (await file.read()).decode("utf-8", errors="replace")
     # Basic sanity check — Netscape cookie files start with a comment
-    if not content.strip().startswith(b"#"):
+    if not content.strip().startswith("#"):
         raise HTTPException(
             status_code=400,
             detail="File doesn't look like a Netscape cookies file.",
         )
 
-    path.write_bytes(content)
-    return _cookies_status(user)
+    # Browser exporters dump every site by default; only the sites
+    # mediarvester downloads from are ever written to disk.
+    filtered = cookies_health.filter_text(content)
+    if not filtered.kept:
+        raise HTTPException(
+            status_code=400,
+            detail="No YouTube, Google, Instagram or X cookies in this file -- nothing to keep.",
+        )
+
+    os.makedirs(COOKIES_ROOT, exist_ok=True)
+    path = Path(COOKIES_ROOT) / f"{user}.txt"
+    path.write_text(filtered.text)
+    return {
+        **_cookies_status(user),
+        "kept": filtered.kept,
+        "dropped": filtered.dropped,
+        "dropped_domains": list(filtered.dropped_domains),
+    }
 
 
 class CanaryStatus(BaseModel):

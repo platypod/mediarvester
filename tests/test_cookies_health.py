@@ -45,3 +45,64 @@ def test_comments_and_junk_are_ignored():
 
 def test_missing_file_is_not_logged_in(tmp_path):
     assert not is_logged_in(tmp_path / "nope.txt")
+
+
+# --- per-site logins and filtering ------------------------------------------
+
+from services.cookies_health import filter_text, sanitize_dir, site_logins  # noqa: E402
+
+
+def test_site_logins_reports_each_site_present():
+    text = _file(
+        _line("LOGIN_INFO"), _line("SAPISID"),
+        _line("sessionid", domain=".instagram.com"),
+        _line("guest_id", domain=".x.com"),
+    )
+    assert site_logins(text) == {"youtube": True, "instagram": True, "x": False}
+
+
+def test_x_login_counts_on_either_domain():
+    assert site_logins(_file(_line("auth_token", domain=".twitter.com"))) == {"x": True}
+
+
+def test_filter_keeps_only_the_supported_sites():
+    text = _file(
+        _line("LOGIN_INFO", httponly=True),
+        _line("SID", domain=".google.com"),
+        _line("sessionid", domain="www.instagram.com"),
+        _line("auth_token", domain=".x.com"),
+        _line("session", domain=".credit-agricole.fr"),
+        _line("other", domain="transmission.platypod.ovh"),
+        _line("evil", domain=".notyoutube.com"),
+    )
+    result = filter_text(text)
+    assert (result.kept, result.dropped) == (4, 3)
+    assert result.dropped_domains == ("credit-agricole.fr", "notyoutube.com", "platypod.ovh")
+    assert "credit-agricole" not in result.text and "notyoutube" not in result.text
+    assert result.text.startswith("# Netscape HTTP Cookie File")
+    # What is kept is untouched, #HttpOnly_ prefix included.
+    assert "#HttpOnly_.youtube.com\tTRUE\t/\tTRUE" in result.text
+    assert is_logged_in_text(result.text) is False  # LOGIN_INFO alone, no SAPISID
+
+
+def test_filter_drops_malformed_data_lines():
+    result = filter_text("# Netscape HTTP Cookie File\nnot a cookie line\n")
+    assert (result.kept, result.dropped) == (0, 1)
+
+
+def test_sanitize_dir_rewrites_only_files_with_other_sites_and_keeps_mtime(tmp_path):
+    clean = tmp_path / "clean.txt"
+    clean.write_text(_file(_line("LOGIN_INFO"), _line("SAPISID")))
+    dirty = tmp_path / "dirty.txt"
+    dirty.write_text(_file(_line("LOGIN_INFO"), _line("session", domain=".bank.example")))
+    import os
+    os.utime(dirty, (1_700_000_000, 1_700_000_000))
+
+    assert sanitize_dir(tmp_path) == {"dirty": 1}
+    assert "bank.example" not in dirty.read_text()
+    assert dirty.stat().st_mtime == 1_700_000_000
+    assert sanitize_dir(tmp_path) == {}  # idempotent
+
+
+def test_sanitize_dir_without_the_directory_is_a_noop(tmp_path):
+    assert sanitize_dir(tmp_path / "missing") == {}

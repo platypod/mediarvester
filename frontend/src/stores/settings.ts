@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { api } from '../api/client'
 
 export interface CookiesCheck {
@@ -14,8 +14,17 @@ interface CookiesStatus {
   uploaded_at: string | null
   // Is the file a logged-in YouTube session right now? null without a file.
   logged_in?: boolean | null
+  // {youtube|instagram|x: logged in?} for each site the file holds cookies for.
+  sites?: Record<string, boolean>
   // Latest canary probe made with these cookies (null until the first run).
   last_check?: CookiesCheck | null
+}
+
+// What the latest upload kept: only YouTube/Google/Instagram/X cookies are stored.
+export interface CookiesUploadResult {
+  kept: number
+  dropped: number
+  dropped_domains: string[]
 }
 
 interface VersionInfo {
@@ -44,6 +53,7 @@ export const useSettingsStore = defineStore('settings', () => {
   const cookiesStatusError = ref('')
   const uploading = ref(false)
   const uploadError = ref('')
+  const lastUpload = ref<CookiesUploadResult | null>(null)
   const version = ref<string>('dev')
   const githubUrl = ref<string>('https://github.com/platypod/mediarvester')
   const serviceStatus = ref<ServiceStatus>({
@@ -91,7 +101,9 @@ export const useSettingsStore = defineStore('settings', () => {
         const body = await res.json().catch(() => ({}))
         throw new Error(body.detail ?? `HTTP ${res.status}`)
       }
-      cookiesStatus.value = await res.json()
+      const body = await res.json()
+      cookiesStatus.value = body
+      lastUpload.value = { kept: body.kept, dropped: body.dropped, dropped_domains: body.dropped_domains }
       cookiesStatusError.value = ''
     } catch (e: unknown) {
       uploadError.value = e instanceof Error ? e.message : 'Upload failed.'
@@ -100,6 +112,17 @@ export const useSettingsStore = defineStore('settings', () => {
       uploading.value = false
     }
   }
+
+  // Something is wrong with this user's YouTube cookies: not (or no longer) a
+  // login, or the latest automatic check failed with them. Null when fine.
+  const cookiesProblem = computed<string | null>(() => {
+    const c = cookiesStatus.value
+    if (!c.has_cookies || c.sites?.youtube === undefined) return null
+    if (c.sites.youtube === false) return 'not_logged_in'
+    if (c.last_check?.logged_in_after === false) return 'rotated'
+    if (c.last_check && !c.last_check.ok) return 'check_failed'
+    return null
+  })
 
   async function fetchServiceStatus() {
     try {
@@ -115,8 +138,10 @@ export const useSettingsStore = defineStore('settings', () => {
     jellyfinEnabled,
     cookiesStatus,
     cookiesStatusError,
+    cookiesProblem,
     uploading,
     uploadError,
+    lastUpload,
     version,
     githubUrl,
     serviceStatus,

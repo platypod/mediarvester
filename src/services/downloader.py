@@ -22,6 +22,7 @@ from services import library_layout, playlists
 from services.episode_naming import resolve_episode
 from services.telemetry import meter, propagate_context, tracer
 from services import retry_strategy
+from services.ytdlp_errors import ErrorKind, classify
 from services.ytdlp_options import youtube_opts
 
 logger = getLogger(__name__)
@@ -49,6 +50,10 @@ _download_duration = meter.create_histogram(
 )
 _download_retries = meter.create_counter(
     "mediarvester.download.retry", description="Auto-retries scheduled after a failed item"
+)
+_cookie_fallbacks = meter.create_counter(
+    "mediarvester.download.cookie_fallback",
+    description="YouTube downloads retried with the owner's cookies after an anonymous attempt needed a login",
 )
 _download_retries_skipped = meter.create_counter(
     "mediarvester.download.retry_skipped",
@@ -142,11 +147,45 @@ _FORMAT_ADAPTIVE_ONLY = "bv*+ba"
 _YOUTUBE_HOSTS = ("youtube.com", "youtu.be", "youtube-nocookie.com")
 
 
-def _format_for(url: str) -> str:
+def is_youtube_url(url: str) -> bool:
     host = (urlparse(url).hostname or "").lower()
-    if any(host == h or host.endswith(f".{h}") for h in _YOUTUBE_HOSTS):
-        return _FORMAT_ADAPTIVE_ONLY
-    return _FORMAT_DEFAULT
+    return any(host == h or host.endswith(f".{h}") for h in _YOUTUBE_HOSTS)
+
+
+def _format_for(url: str) -> str:
+    return _FORMAT_ADAPTIVE_ONLY if is_youtube_url(url) else _FORMAT_DEFAULT
+
+
+# YouTube is tried *without* cookies first, and the owner's cookies only come
+# in when YouTube asks for a login. Cookies switch yt-dlp to a different
+# client set (web_embedded first), which is what failed for one owner on
+# 2026-11-20 (embed block) and on nine downloads 2026-11-28 -> 12-04
+# ("Requested format is not available"), while the same videos downloaded
+# fine anonymously. Each use is also one more chance for YouTube to rotate
+# the session and one more signal against the account. Other sites
+# (Instagram, X) need the login for nearly everything, so they keep using it.
+# Collections keep it too: with ignoreerrors a login-only entry fails
+# silently inside an otherwise successful run, so there is nothing to fall
+# back on.
+COOKIE_FALLBACK_KINDS = frozenset({ErrorKind.AUTH_REQUIRED, ErrorKind.PERMANENT})
+
+
+def needs_login(message: str | None) -> ErrorKind | None:
+    """The error kind when an anonymous failure is worth retrying with the
+    owner's cookies, else None. YouTube's "Sign in to confirm you're not a
+    bot" is classified as rate limiting (time clears it for the IP), but a
+    logged-in session is also what gets past it right away."""
+    kind = classify(message)
+    if kind in COOKIE_FALLBACK_KINDS:
+        return kind
+    if message and "not a bot" in message.lower():
+        return kind
+    return None
+
+
+def cookies_up_front(url: str) -> bool:
+    """Use the owner's cookies from the first try (True), or only as a fallback."""
+    return not is_youtube_url(url) or is_probably_collection_url(url)
 
 
 class _YtDlpLogAdapter:
@@ -241,16 +280,25 @@ def _flat_extract_info(url: str, owner: str) -> dict:
     Token cost. Shared by `extract_flat_entries` (collections) and
     `matching_known_playlist` (a single video's own id/uploader, to check it
     against a known playlist's membership)."""
-    opts = {
-        **youtube_opts(),
-        "extract_flat": True,
-        "ignoreerrors": True,
-        "quiet": True,
-    }
-    if cookies := get_cookies_path(owner):
-        opts["cookiefile"] = cookies
-    with yt_dlp.YoutubeDL(opts) as ydl:
-        return ydl.extract_info(url, download=False) or {}
+    def extract(cookies: str | None) -> dict:
+        opts = {
+            **youtube_opts(),
+            "extract_flat": True,
+            "ignoreerrors": True,
+            "quiet": True,
+        }
+        if cookies:
+            opts["cookiefile"] = cookies
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            return ydl.extract_info(url, download=False) or {}
+
+    cookies = get_cookies_path(owner)
+    if not cookies or not is_youtube_url(url):
+        return extract(cookies)
+    # YouTube: anonymous first, collections included -- a failed listing is
+    # visible here (ignoreerrors turns it into an empty result), unlike a
+    # login-only entry inside a collection download (see cookies_up_front).
+    return extract(None) or extract(cookies)
 
 
 def extract_flat_entries(url: str, owner: str) -> list[dict] | None:
@@ -669,13 +717,28 @@ class Downloader:
                                 download_id, exc,
                             )
 
-                log_adapter = _YtDlpLogAdapter(download_id)
-                opts = self._build_opts(
-                    download_id, owner, force, playlist_items, folder_hint, log_adapter, url=url,
-                    player_client=player_client,
-                )
-                with yt_dlp.YoutubeDL(opts) as ydl:
-                    info = ydl.extract_info(url, download=True)
+                def attempt(use_cookies: bool) -> tuple[dict | None, _YtDlpLogAdapter]:
+                    adapter = _YtDlpLogAdapter(download_id)
+                    opts = self._build_opts(
+                        download_id, owner, force, playlist_items, folder_hint, adapter, url=url,
+                        player_client=player_client, use_cookies=use_cookies,
+                    )
+                    with yt_dlp.YoutubeDL(opts) as ydl:
+                        return ydl.extract_info(url, download=True), adapter
+
+                cookies = get_cookies_path(owner)
+                up_front = bool(cookies) and cookies_up_front(url)
+                span.set_attribute("cookies", "none" if not cookies else "up_front" if up_front else "fallback")
+                info, log_adapter = attempt(use_cookies=up_front)
+                if not info and cookies and not up_front:
+                    kind = needs_login(log_adapter.last_error)
+                    if kind:
+                        logger.info(
+                            "download %d: anonymous attempt failed [%s], retrying with %s's cookies",
+                            download_id, kind.value, owner,
+                        )
+                        info, log_adapter = attempt(use_cookies=True)
+                        _cookie_fallbacks.add(1, {"kind": kind.value, "outcome": "ok" if info else "failed"})
                 if not info:
                     # ignoreerrors makes yt-dlp swallow a total failure on a single
                     # item (e.g. rate-limited/unavailable video) and return None
@@ -724,6 +787,7 @@ class Downloader:
         log_adapter: "_YtDlpLogAdapter | None" = None,
         url: str = "",
         player_client: list[str] | None = None,
+        use_cookies: bool = True,
     ) -> dict:
         # A folder_hint (set by the poller when a newly-discovered video
         # matches an already-downloaded playlist -- see poller.py) replaces
@@ -792,7 +856,7 @@ class Downloader:
             # integrity is unknown — discard and overwrite from scratch instead.
             opts["continuedl"] = False
             opts["overwrites"] = True
-        if cookies := get_cookies_path(owner):
+        if use_cookies and (cookies := get_cookies_path(owner)):
             opts["cookiefile"] = cookies
         if user := environ.get("YT_DLP_USERNAME"):
             opts["username"] = user

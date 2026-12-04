@@ -36,6 +36,7 @@ from services.downloader import (  # noqa: E402
     recover_missed_retries,
     warm_up_yt_dlp_plugins,
 )
+from services import cookies_health  # noqa: E402
 from services.poller import init_scheduler, scheduler  # noqa: E402
 
 # Applied once, process-wide, before any directory/file is created (by us or by
@@ -51,6 +52,10 @@ async def lifespan(app: FastAPI):
     os.makedirs(MEDIA_ROOT, exist_ok=True)
     os.makedirs(COOKIES_ROOT, exist_ok=True)
     os.makedirs("data", exist_ok=True)
+    # Strip other sites' cookies from files uploaded before uploads were
+    # filtered (see services/cookies_health.py).
+    for owner, dropped in cookies_health.sanitize_dir(COOKIES_ROOT).items():
+        logger.info("cookies %s: dropped %d cookie(s) for sites mediarvester does not use", owner, dropped)
     await create_all()
     downloader.set_loop(asyncio.get_event_loop())
     warm_up_yt_dlp_plugins()

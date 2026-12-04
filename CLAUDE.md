@@ -69,6 +69,20 @@ at `{COOKIES_ROOT}/{user}.txt` and used automatically by yt-dlp for that user's 
   per-user cookies take priority when present.
 - The Cookies page shows when cookies were last uploaded and provides a drag-and-drop zone
   to refresh them.
+- **Only YouTube, Google, Instagram and X/Twitter cookies are ever stored**
+  (`cookies_health.KEEP_DOMAINS`). Browser exporters dump every site by default; an upload is
+  filtered before it touches disk (a file with nothing to keep is refused), and every file
+  under `COOKIES_ROOT` is filtered once more at startup. The upload reports how many cookies
+  were kept/dropped and the dropped *domains* only.
+- **YouTube uses the cookies only as a fallback.** A single YouTube video is downloaded
+  anonymously first, and retried at once with the owner's cookies only when the error is
+  auth-required or "permanent" (private video) -- `downloader.COOKIE_FALLBACK_KINDS`. Cookies
+  switch yt-dlp to a different client set (`web_embedded` first), which caused the
+  2026-11-20 embed block and nine "Requested format is not available" failures
+  2026-11-28 -> 12-04 on videos that downloaded fine anonymously. YouTube listings (poller
+  scans, source labels, flat metadata lookups) follow the same rule. Instagram/X and YouTube
+  *collection downloads* keep using cookies up front (`cookies_up_front`): with ignoreerrors a
+  login-only entry fails silently inside a collection, so there is nothing to fall back on.
 
 ---
 
@@ -308,7 +322,8 @@ The Queue's finished cards show the same button (`JellyfinLink.vue`) via `media_
 
 - `POST /api/settings/cookies` — accepts a multipart file upload, writes to
   `{COOKIES_ROOT}/{owner}.txt`.
-- `GET /api/settings/cookies` — returns `{ has_cookies, uploaded_at, logged_in, last_check }` for the current user (see "YouTube health" below).
+- `GET /api/settings/cookies` — returns `{ has_cookies, uploaded_at, logged_in, sites, last_check }` for the current user (see "YouTube health" below). `sites` is `{youtube|instagram|x: logged in?}` for each site the file holds cookies for (Instagram: `sessionid`; X: `auth_token`).
+- The `POST` response adds `{ kept, dropped, dropped_domains }`.
 - `GET /api/settings/me` — returns `{ user }` so the frontend can display who is logged in.
 
 ### YouTube health (`services/ytdlp_options.py`, `ytdlp_errors.py`, `canary.py`, `cookies_health.py`)
@@ -321,7 +336,11 @@ The Queue's finished cards show the same button (`JellyfinLink.vue`) via `media_
 - The canary probes a known-good video on a schedule through the same options real downloads
   use, stopping after the first couple of MB. A failing anonymous probe marks the service
   degraded on its own (banner + `mediarvester.service.degraded`), and sets
-  `mediarvester.canary.healthy` / `mediarvester.canary.cookies_healthy`.
+  `mediarvester.canary.healthy` and, **per owner** (`owner` attribute),
+  `mediarvester.canary.cookies_healthy` -- a single all-owners value hid one owner's breakage
+  behind another's permanently non-login file. Owners whose file has no YouTube cookies are
+  not probed. The Queue page shows a banner to the owner whose cookies are not a login, were
+  rotated, or failed the latest check.
 - Auto-retries follow `services/retry_strategy.py`: no retry for permanent/auth-required
   errors; embed-blocked → `default,-web_embedded`; 403/formats-missing → a short ladder of other
   client sets (persisted on the retry row as `Download.player_client`), then the defaults again.

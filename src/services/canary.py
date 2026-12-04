@@ -30,6 +30,7 @@ from os import environ
 from pathlib import Path
 
 import yt_dlp
+from opentelemetry.metrics import Observation
 
 from services import cookies_health
 from services.telemetry import create_cached_gauge, meter
@@ -51,9 +52,22 @@ _probes = meter.create_counter("mediarvester.canary.probe", description="Canary 
 _set_healthy = create_cached_gauge(
     "mediarvester.canary.healthy", "1 when the latest anonymous canary probe downloaded data, 0 when it failed"
 )
-_set_cookies_healthy = create_cached_gauge(
+
+
+def _observe_cookies_health(options):
+    # One series per owner: a single "every owner" value stayed at 0 for as
+    # long as one owner's file was not a login, so another owner's cookies
+    # breaking (2026-11-28) changed nothing anyone could see.
+    with _lock:
+        owners = [r for i, r in _results.items() if i != ANONYMOUS]
+    for r in owners:
+        yield Observation(1 if r.healthy else 0, {"owner": r.identity})
+
+
+meter.create_observable_gauge(
     "mediarvester.canary.cookies_healthy",
-    "1 when every cookies owner's file is a login and its latest probe downloaded data, 0 otherwise",
+    callbacks=[_observe_cookies_health],
+    description="Per owner: 1 when the cookies file is a YouTube login and its latest probe downloaded data",
 )
 
 
@@ -79,6 +93,11 @@ class IdentityResult:
     logged_in_before: bool | None = None
     logged_in_after: bool | None = None
     probes: list[ProbeResult] = field(default_factory=list)
+
+    @property
+    def healthy(self) -> bool:
+        """Probe downloaded data and, for an owner, the file is still a login."""
+        return self.ok and (self.identity == ANONYMOUS or bool(self.logged_in_after))
 
 
 _results: dict[str, IdentityResult] = {}
@@ -164,7 +183,18 @@ def _cookie_owners(cookies_root: str) -> dict[str, Path]:
     root = Path(cookies_root)
     if not root.is_dir():
         return {}
-    return {p.stem: p for p in sorted(root.glob("*.txt")) if p.stem != ANONYMOUS}
+    # Only files with YouTube cookies: an Instagram/X-only file says nothing
+    # about YouTube, and probing with it would just report "not a login".
+    owners = {}
+    for p in sorted(root.glob("*.txt")):
+        if p.stem == ANONYMOUS:
+            continue
+        try:
+            if cookies_health.youtube_cookie_names(p.read_text(errors="replace")):
+                owners[p.stem] = p
+        except OSError:
+            continue
+    return owners
 
 
 def run_once(cookies_root: str) -> dict[str, IdentityResult]:
@@ -203,9 +233,7 @@ def _publish_gauges(results: dict[str, IdentityResult]) -> None:
     anonymous = results.get(ANONYMOUS)
     if anonymous:
         _set_healthy(1 if anonymous.ok else 0)
-    owners = [r for i, r in results.items() if i != ANONYMOUS]
-    if owners:
-        _set_cookies_healthy(1 if all(r.ok and r.logged_in_after for r in owners) else 0)
+    # Per-owner cookies health is observed straight from _results.
 
 
 def latest(identity: str) -> IdentityResult | None:

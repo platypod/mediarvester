@@ -5,6 +5,9 @@ import CookiesDropZone from '../components/CookiesDropZone.vue'
 
 const store = useSettingsStore()
 
+const SITE_NAMES: Record<string, string> = { youtube: 'YouTube', instagram: 'Instagram', x: 'X / Twitter' }
+const sites = computed(() => Object.entries(store.cookiesStatus.sites ?? {}))
+
 const check = computed(() => (store.cookiesStatus.has_cookies ? store.cookiesStatus.last_check ?? null : null))
 const checkClass = computed(() =>
   check.value && (!check.value.ok || check.value.logged_in_after === false) ? 'text-yellow-300' : 'text-gray-500',
@@ -44,6 +47,10 @@ function formatDate(iso: string | null): string {
         Uploading your browser cookies lets mediarvester impersonate your logged-in session,
         the same way yt-dlp does when run locally.
       </p>
+      <p class="text-gray-400 text-sm leading-relaxed">
+        YouTube videos are always tried <span class="text-gray-300">without</span> your cookies
+        first; they are only used when YouTube asks for a login. Instagram and X use them every time.
+      </p>
     </section>
 
     <!-- How to export -->
@@ -61,7 +68,11 @@ function formatDate(iso: string | null): string {
              target="_blank" class="text-blue-400 hover:underline">Firefox</a>.
         </li>
         <li>Make sure you are logged in to the platforms you want to download from.</li>
-        <li>Click the extension icon and export cookies for the relevant site (or all sites).</li>
+        <li>
+          Click the extension icon and export cookies. Only the cookies for YouTube, Google,
+          Instagram and X are kept — everything else in the file is discarded on upload and
+          never stored.
+        </li>
         <li>Drop the downloaded <span class="text-gray-300 font-mono text-xs">cookies.txt</span> file below.</li>
       </ol>
       <p class="text-xs text-yellow-600/80 pt-1">
@@ -95,6 +106,16 @@ function formatDate(iso: string | null): string {
         <span v-else class="text-gray-500">No cookies uploaded yet</span>
       </div>
 
+      <ul v-if="!store.cookiesStatusError && sites.length" class="text-xs space-y-1">
+        <li v-for="[site, loggedIn] in sites" :key="site" class="flex items-center gap-2">
+          <span class="w-1.5 h-1.5 rounded-full" :class="loggedIn ? 'bg-green-500' : 'bg-yellow-500'" />
+          <span class="text-gray-300">{{ SITE_NAMES[site] ?? site }}</span>
+          <span :class="loggedIn ? 'text-gray-500' : 'text-yellow-300'">
+            {{ loggedIn ? 'logged in' : 'cookies present, but not a login' }}
+          </span>
+        </li>
+      </ul>
+
       <div v-if="!store.cookiesStatusError && check" class="text-xs" :class="checkClass">
         Last automatic check {{ formatDate(check.checked_at + 'Z') }}:
         <template v-if="!check.ok">the test download failed with these cookies ({{ check.kind || 'unknown error' }}).</template>
@@ -109,6 +130,14 @@ function formatDate(iso: string | null): string {
 
       <div v-if="store.uploading" class="text-sm text-blue-400">Uploading…</div>
       <div v-else-if="store.uploadError" class="text-sm text-red-400">{{ store.uploadError }}</div>
+      <div v-else-if="store.lastUpload" class="text-xs text-gray-400">
+        Kept {{ store.lastUpload.kept }} cookie(s).
+        <template v-if="store.lastUpload.dropped">
+          Discarded {{ store.lastUpload.dropped }} from other sites
+          ({{ store.lastUpload.dropped_domains.slice(0, 6).join(', ')
+          }}{{ store.lastUpload.dropped_domains.length > 6 ? ', …' : '' }}).
+        </template>
+      </div>
     </section>
   </div>
 </template>

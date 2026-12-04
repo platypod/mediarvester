@@ -71,14 +71,29 @@ async def _poll_source(source_id: int, span) -> None:
             if playlists.is_playlist_url(source.url):
                 followed_playlist = await _record_followed_playlist(source)
 
-            try:
-                loop = asyncio.get_event_loop()
-                entries, poll_error = await loop.run_in_executor(
+            def scan(with_cookies: str | None):
+                return loop.run_in_executor(
                     None,
                     propagate_context(
-                        lambda: _new_entries_since(source.url, source.include_shorts, cutoff_ts, cookies)
+                        lambda: _new_entries_since(source.url, source.include_shorts, cutoff_ts, with_cookies)
                     ),
                 )
+
+            # Public YouTube channels and playlists list fine anonymously, so
+            # the owner's login is only used when that fails (see
+            # downloader.COOKIE_FALLBACK_KINDS for why cookies are avoided).
+            up_front = cookies if cookies and not downloader_module.is_youtube_url(source.url) else None
+            loop = asyncio.get_event_loop()
+            try:
+                try:
+                    entries, poll_error = await scan(up_front)
+                except Exception:
+                    if up_front or not cookies:
+                        raise
+                    entries, poll_error = [], "anonymous scan raised"
+                if poll_error and not entries and cookies and not up_front:
+                    logger.info("source %d: anonymous scan failed (%s), retrying with cookies", source_id, poll_error)
+                    entries, poll_error = await scan(cookies)
             except Exception as exc:
                 logger.error("failed to fetch source %d: %s", source_id, exc)
                 source.last_polled_at = datetime.utcnow()
@@ -166,11 +181,18 @@ async def _record_followed_playlist(source: Source):
 async def _label_source(source: Source) -> None:
     loop = asyncio.get_event_loop()
     cookies = get_cookies_path(source.owner)
-    try:
-        info = await loop.run_in_executor(None, propagate_context(lambda: _extract_flat(source.url, cookies)))
-    except Exception as exc:
-        logger.debug("could not label source %d: %s", source.id, exc)
-        return
+    attempts = [cookies] if cookies and not downloader_module.is_youtube_url(source.url) else [None, cookies]
+    info = None
+    for with_cookies in dict.fromkeys(attempts):
+        try:
+            info = await loop.run_in_executor(
+                None, propagate_context(lambda: _extract_flat(source.url, with_cookies))
+            )
+        except Exception as exc:
+            logger.debug("could not label source %d: %s", source.id, exc)
+            continue
+        if info:
+            break
     if info:
         source.label = info.get("title") or info.get("uploader")
         source.platform = info.get("extractor")

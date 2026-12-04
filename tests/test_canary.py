@@ -152,3 +152,52 @@ async def test_cookies_status_flags_a_file_that_is_not_a_login(settings_client, 
 async def test_service_status_endpoint_includes_canary(settings_client):
     body = (await settings_client.get("/api/settings/service-status")).json()
     assert body["canary"] == {"ok": None, "checked_at": None, "kind": None}
+
+
+# --- per-owner health, upload filtering ---------------------------------------
+
+def _gauge_values():
+    return {o.attributes["owner"]: o.value for o in canary._observe_cookies_health(None)}
+
+
+def test_cookies_health_is_reported_per_owner(tmp_path):
+    (tmp_path / "pittinic.txt").write_text(LOGIN)
+    (tmp_path / "reivi.txt").write_text("# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t0\tVISITOR_INFO1_LIVE\tz\n")
+    canary.run_once(str(tmp_path))
+    # reivi's file is not a login; that must not hide pittinic's state.
+    assert _gauge_values() == {"pittinic": 1, "reivi": 0}
+
+
+def test_owner_without_youtube_cookies_is_not_probed(tmp_path):
+    (tmp_path / "reivi.txt").write_text("# Netscape HTTP Cookie File\n.instagram.com\tTRUE\t/\tTRUE\t0\tsessionid\tz\n")
+    assert set(canary.run_once(str(tmp_path))) == {"anonymous"}
+    assert _gauge_values() == {}
+
+
+async def test_upload_keeps_only_supported_sites(settings_client, tmp_path):
+    content = LOGIN + ".bank.example\tTRUE\t/\tTRUE\t0\tsession\tsecret\n.instagram.com\tTRUE\t/\tTRUE\t0\tsessionid\tz\n"
+    r = await settings_client.post(
+        "/api/settings/cookies", headers={"Remote-User": "reivi"}, files={"file": ("cookies.txt", content)}
+    )
+    assert r.status_code == 200
+    body = r.json()
+    assert (body["kept"], body["dropped"], body["dropped_domains"]) == (3, 1, ["bank.example"])
+    assert body["sites"] == {"youtube": True, "instagram": True}
+    assert body["logged_in"] is True
+    stored = (tmp_path / "reivi.txt").read_text()
+    assert "bank.example" not in stored and "secret" not in stored
+
+
+async def test_upload_with_nothing_to_keep_is_refused(settings_client, tmp_path):
+    content = "# Netscape HTTP Cookie File\n.bank.example\tTRUE\t/\tTRUE\t0\tsession\tsecret\n"
+    r = await settings_client.post(
+        "/api/settings/cookies", headers={"Remote-User": "reivi"}, files={"file": ("cookies.txt", content)}
+    )
+    assert r.status_code == 400
+    assert not (tmp_path / "reivi.txt").exists()
+
+
+async def test_instagram_only_file_is_not_reported_as_a_broken_youtube_login(settings_client, tmp_path):
+    (tmp_path / "reivi.txt").write_text("# Netscape HTTP Cookie File\n.instagram.com\tTRUE\t/\tTRUE\t0\tsessionid\tz\n")
+    body = (await settings_client.get("/api/settings/cookies", headers={"Remote-User": "reivi"})).json()
+    assert body["logged_in"] is None and body["sites"] == {"instagram": True}

@@ -88,9 +88,18 @@ function formatSince(iso: string): string {
   return new Date(iso + 'Z').toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 }
 
+const COOKIES_PROBLEMS: Record<string, string> = {
+  not_logged_in: 'are not a logged-in session',
+  rotated: 'were rotated by YouTube and are no longer a login',
+  check_failed: 'failed the latest automatic test download',
+}
+
 onMounted(() => {
   store.startPolling()
   settings.fetchServiceStatus()
+  settings.fetchCookiesStatus().catch(() => {
+    // Non-critical here; the Cookies page shows the error.
+  })
   statusTimer = setInterval(() => settings.fetchServiceStatus(), 30000)
 })
 onUnmounted(() => {
@@ -118,6 +127,16 @@ onUnmounted(() => {
         first noticed around {{ formatSince(settings.serviceStatus.detected_since!) }}.
       </template>
       This is usually temporary; failed downloads retry on their own.
+    </div>
+
+    <div
+      v-if="settings.cookiesProblem"
+      class="bg-yellow-900/40 border border-yellow-700/50 rounded-lg px-4 py-3 text-sm text-yellow-200"
+    >
+      <strong>Your YouTube cookies {{ COOKIES_PROBLEMS[settings.cookiesProblem] }}.</strong>
+      Public videos are unaffected (they download without cookies), but age-restricted,
+      members-only and private ones will fail until you
+      <router-link to="/cookies" class="underline hover:text-yellow-100">upload fresh cookies</router-link>.
     </div>
 
     <div>
