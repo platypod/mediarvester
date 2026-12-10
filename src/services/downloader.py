@@ -999,6 +999,14 @@ class Downloader:
                         owning = await playlists.resolve_owner(owner, entry)
                     except Exception as exc:
                         logger.warning("download %d: playlist lookup failed, filing it standalone: %s", download_id, exc)
+                if owning is not None and not entry.get("playlist_index"):
+                    # A lone video's info has no place in its playlist; the
+                    # registry does. Without it the episode number falls back
+                    # to "next on disk" (GTA VI (12) filed as S01E01).
+                    video_id = entry.get("id") or playlists.video_id_of(entry.get("webpage_url") or dl.url)
+                    position = await playlists.member_position(owning.id, video_id) if video_id else None
+                    if position:
+                        entry = {**entry, "playlist_index": position}
                 item = self._build_media_item(entry, owner, download_id, dl.url, owning)
                 if item:
                     items.append(item)
@@ -1087,6 +1095,19 @@ class Downloader:
                 )
 
             skipped = attempted_count - len(items) - duplicates
+            if skipped and collection_pl is not None:
+                # ignoreerrors leaves a bare None for an entry that failed
+                # extraction, so nothing above knows which videos are missing
+                # (age gate, bot check) and nothing would ever retry them.
+                # The playlist registry does know.
+                try:
+                    missing = await playlists.missing_members(owner, collection_pl)
+                except Exception as exc:
+                    logger.warning("download %d: could not list missing playlist members: %s", download_id, exc)
+                    missing = []
+                failed_entries.extend(
+                    {"webpage_url": f"https://www.youtube.com/watch?v={v}", "title": v} for v in missing
+                )
             if skipped:
                 logger.warning(
                     "download %d done: %d item(s) saved, %d skipped (see prior warnings)",

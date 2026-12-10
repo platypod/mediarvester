@@ -335,7 +335,7 @@ A video fetched on its own (channel poll, manual URL, auto-retry) carries no pla
 so the layout used to file it in `singles/`. Followed playlist Sources and playlists downloaded
 in full are therefore recorded locally (`Playlist` + `PlaylistMember`), and `_on_success` asks
 that registry which playlist owns the video; `library_layout.OWNED_KEY` then forces series
-placement (new show → E01, existing → next number on disk). Locally a video has **one** owner:
+placement. The episode number is the video's recorded position in the playlist (`PlaylistMember.position`, refreshed on every snapshot); only when that is unknown does it fall back to next number on disk. A collection download that skipped entries (age gate, bot check) re-queues the playlist members still missing, via the same auto-retry path. Locally a video has **one** owner:
 followed playlists first, then earliest recorded; the first match wins.
 
 - Unknown video + stale (>`PLAYLIST_REFRESH_TTL_SECONDS`, default 600) followed playlist →

@@ -123,7 +123,10 @@ async def record_playlist(
         pl.source_id = source_id if source_id is not None else pl.source_id
         pl.members_refreshed_at = datetime.utcnow()
         await session.execute(delete(PlaylistMember).where(PlaylistMember.playlist_pk == pl.id))
-        session.add_all(PlaylistMember(playlist_pk=pl.id, video_id=v) for v in dict.fromkeys(member_ids))
+        session.add_all(
+            PlaylistMember(playlist_pk=pl.id, video_id=v, position=n)
+            for n, v in enumerate(dict.fromkeys(member_ids), start=1)
+        )
         await session.commit()
         return pl
 
@@ -139,6 +142,37 @@ async def owning_playlist(owner: str, video_id: str) -> Playlist | None:
                 .limit(1)
             )
         ).scalar_one_or_none()
+
+
+async def member_position(playlist_pk: int, video_id: str) -> int | None:
+    """1-based place of a video in its playlist, as of the last snapshot."""
+    async with async_session() as session:
+        return (
+            await session.execute(
+                select(PlaylistMember.position).where(
+                    PlaylistMember.playlist_pk == playlist_pk, PlaylistMember.video_id == video_id
+                )
+            )
+        ).scalar_one_or_none()
+
+
+async def missing_members(owner: str, pl: Playlist) -> list[str]:
+    """Video ids the playlist lists that this owner has no file for."""
+    async with async_session() as session:
+        members = (
+            await session.execute(
+                select(PlaylistMember.video_id).where(PlaylistMember.playlist_pk == pl.id)
+                .order_by(PlaylistMember.position, PlaylistMember.id)
+            )
+        ).scalars().all()
+        have = set(
+            (
+                await session.execute(
+                    select(MediaItem.video_id).where(MediaItem.owner == owner, MediaItem.video_id.in_(members))
+                )
+            ).scalars().all()
+        )
+    return [v for v in members if v not in have]
 
 
 async def resolve_owner(owner: str, entry: dict) -> Playlist | None:

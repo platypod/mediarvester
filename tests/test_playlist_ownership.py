@@ -182,7 +182,57 @@ async def test_single_video_of_a_followed_playlist_is_filed_into_its_show(
     assert item.playlist_pk is not None
 
 
-async def test_next_episode_continues_after_what_is_on_disk(session, make_download, tmp_path, monkeypatch):
+async def test_lone_video_takes_its_playlist_position_as_episode_number(
+    session, make_download, tmp_path, monkeypatch
+):
+    """GTA VI (12) downloaded alone was filed S01E01, (13) S01E05: the lone
+    video's info has no playlist_index, so the number fell back to 'next on disk'."""
+    monkeypatch.setattr(downloader_module, "MEDIA_ROOT", str(tmp_path))
+    await _koh_lanta(member_ids=[f"v{n}" for n in range(1, 14)])
+    dl = await make_download(session, url="https://www.youtube.com/watch?v=v12")
+    video = tmp_path / "Domingo" / "Douze.mp4"
+    _write(video)
+    info = {"id": "v12", "title": "Douze | Koh (12)", "uploader": "Domingo",
+            "requested_downloads": [{"filepath": str(video)}],
+            "webpage_url": "https://www.youtube.com/watch?v=v12"}
+    await Downloader()._on_success(dl.id, info, "reivi")
+    season = tmp_path / "series" / "Domingo - Koh-Lanta replay" / "Season 01"
+    assert [p.name for p in season.glob("*.mp4")] == ["Domingo - Koh-Lanta replay - S01E12 - Douze | Koh (12).mp4"]
+
+
+async def test_collection_with_skipped_entries_retries_the_missing_members(
+    session, make_download, tmp_path, monkeypatch
+):
+    """An age-gated/bot-checked entry comes back as None under ignoreerrors and
+    used to be dropped silently while the download was marked done."""
+    monkeypatch.setattr(downloader_module, "MEDIA_ROOT", str(tmp_path))
+    dl = await make_download(session, url=PL_URL)
+    video = tmp_path / "Domingo" / "Koh-Lanta replay" / "Ep 2.mp4"
+    _write(video)
+    info = {
+        "id": "PLkoh", "title": "Koh-Lanta replay", "uploader": "Domingo",
+        "entries": [None, {
+            "id": "vid2", "title": "Ep 2", "uploader": "Domingo", "playlist_title": "Koh-Lanta replay",
+            "playlist_index": 2, "requested_downloads": [{"filepath": str(video)}],
+            "webpage_url": "https://www.youtube.com/watch?v=vid2",
+        }],
+    }
+    retried = []
+    d = Downloader()
+    d._schedule_retries = lambda _id, failed, *a, **kw: retried.extend(failed)
+    # The registry learns the playlist's members when the collection is recorded.
+    monkeypatch.setattr(
+        downloader_module.Downloader, "_record_downloaded_playlist",
+        lambda self, dl, info, owner: playlists.record_playlist(
+            owner=owner, playlist_id="PLkoh", title="Koh-Lanta replay", url=PL_URL,
+            creator="Domingo", member_ids=["vid1", "vid2"],
+        ),
+    )
+    await d._on_success(dl.id, info, "reivi")
+    assert [e["webpage_url"] for e in retried] == ["https://www.youtube.com/watch?v=vid1"]
+
+
+async def test_position_beats_next_on_disk(session, make_download, tmp_path, monkeypatch):
     monkeypatch.setattr(downloader_module, "MEDIA_ROOT", str(tmp_path))
     await _koh_lanta()
     season = tmp_path / "series" / "Domingo - Koh-Lanta replay" / "Season 01"
@@ -194,7 +244,8 @@ async def test_next_episode_continues_after_what_is_on_disk(session, make_downlo
             "requested_downloads": [{"filepath": str(video)}],
             "webpage_url": "https://www.youtube.com/watch?v=vid2"}
     await Downloader()._on_success(dl.id, info, "reivi")
-    assert (season / "Domingo - Koh-Lanta replay - S01E08 - Suite.mp4").exists()
+    # vid2 is the playlist's 2nd entry: its position wins over "next on disk".
+    assert (season / "Domingo - Koh-Lanta replay - S01E02 - Suite.mp4").exists()
 
 
 async def test_video_outside_any_playlist_still_goes_to_singles(session, make_download, tmp_path, monkeypatch):

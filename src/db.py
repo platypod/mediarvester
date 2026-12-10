@@ -167,6 +167,9 @@ class PlaylistMember(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     playlist_pk: Mapped[int] = mapped_column(ForeignKey("playlist.id", ondelete="CASCADE"), index=True)
     video_id: Mapped[str] = mapped_column(index=True)
+    # 1-based place in the playlist: the episode number of a lone video that
+    # belongs to a series playlist (nothing else says which episode it is).
+    position: Mapped[int | None] = mapped_column(nullable=True)
 
 
 async def get_session():
@@ -280,6 +283,13 @@ async def create_all() -> None:
             await conn.execute(text("ALTER TABLE media_item ADD COLUMN video_id TEXT"))
             await conn.execute(text("ALTER TABLE media_item ADD COLUMN playlist_pk INTEGER"))
             await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_media_item_video_id ON media_item (video_id)"))
+
+    try:
+        async with engine.begin() as conn:
+            await conn.execute(text("SELECT position FROM playlist_member LIMIT 1"))
+    except (OperationalError, ProgrammingError):
+        async with engine.begin() as conn:
+            await conn.execute(text("ALTER TABLE playlist_member ADD COLUMN position INTEGER"))
 
     await _backfill_video_ids()
 
